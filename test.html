@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>WebRTC Audio Test</title>
+</head>
+<body>
+  <h2>WebRTC Call Test</h2>
+
+  <input id="roomId" value="cs_room_123" />
+  <button onclick="joinRoom()">Join Room</button>
+  <button onclick="startCall()">Start Call (Caller)</button>
+
+  <br/><br/>
+
+  <audio id="remoteAudio" autoplay controls></audio>
+
+  <pre id="log"></pre>
+
+<script>
+let ws;
+let pc;
+let localStream;
+
+const log = (msg) => {
+  document.getElementById("log").textContent += msg + "\n";
+};
+
+function connect() {
+  ws = new WebSocket("ws://localhost:3000");
+
+ws.onopen = () => {
+  ws.send(JSON.stringify({
+    type: "auth",
+    userId: prompt("Masukkan userId"),
+    role: prompt("Role (customer/agent)")
+  }));
+};
+
+  ws.onmessage = async (event) => {
+    const data = JSON.parse(event.data);
+    log("📩 " + data.type);
+
+    if (data.type === "offer") {
+      await handleOffer(data);
+    }
+
+    if (data.type === "answer") {
+      await pc.setRemoteDescription(data.sdp);
+    }
+
+    if (data.type === "ice-candidate") {
+      try {
+        await pc.addIceCandidate(data.candidate);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
+}
+
+async function setupPeer() {
+  pc = new RTCPeerConnection({
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" }
+    ]
+  });
+
+  // terima audio dari lawan
+  pc.ontrack = (event) => {
+    document.getElementById("remoteAudio").srcObject = event.streams[0];
+  };
+
+  // kirim ICE ke lawan
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      ws.send(JSON.stringify({
+        type: "ice-candidate",
+        roomId: getRoom(),
+        candidate: event.candidate
+      }));
+    }
+  };
+
+  // ambil mic
+  localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+  localStream.getTracks().forEach(track => {
+    pc.addTrack(track, localStream);
+  });
+}
+
+function getRoom() {
+  return document.getElementById("roomId").value;
+}
+
+function joinRoom() {
+  ws.send(JSON.stringify({
+    type: "join",
+    roomId: getRoom()
+  }));
+
+  log("➡️ Joined room");
+}
+
+async function startCall() {
+  await setupPeer();
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+
+  ws.send(JSON.stringify({
+    type: "offer",
+    roomId: getRoom(),
+    sdp: offer
+  }));
+
+  log("📤 Sent OFFER");
+}
+
+async function handleOffer(data) {
+  await setupPeer();
+
+  await pc.setRemoteDescription(data.sdp);
+
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+
+  ws.send(JSON.stringify({
+    type: "answer",
+    roomId: getRoom(),
+    sdp: answer
+  }));
+
+  log("📤 Sent ANSWER");
+}
+
+connect();
+</script>
+</body>
+</html>
